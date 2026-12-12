@@ -86,13 +86,13 @@ private fun MemoGApp() {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text("MemoG", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Mint)
-                    Text("ANDROID SYSTEM SERVICE", fontSize = 11.sp, color = Muted, letterSpacing = 2.sp)
+                    Text("ANDROID SERVICE MANAGER", fontSize = 11.sp, color = Muted, letterSpacing = 2.sp)
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("Service", "ADB", "Permissions", "Modules", "Logs").forEach { tab ->
+                    listOf("Service", "Pair", "Permissions", "Modules", "Logs").forEach { tab ->
                         Button(
                             onClick = { selectedTab = tab },
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 7.dp, vertical = 8.dp),
@@ -109,12 +109,12 @@ private fun MemoGApp() {
                 }
                 when (selectedTab) {
                     "Service" -> ServiceScreen()
-                    "ADB" -> AdbScreen()
+                    "Pair" -> AdbScreen()
                     "Permissions" -> InfoScreen("Permissions", "Здесь появится список разрешений, которые MemoG запросит у пользователя.")
                     "Modules" -> InfoScreen("Modules", "Здесь будут отображаться подключаемые модули MemoG.")
                     else -> InfoScreen("Logs", "Здесь появятся результаты подключений и события сервиса.")
                 }
-                Text("MemoG  •  v0.3.0  •  Wireless ADB pairing", color = Muted, fontSize = 11.sp)
+                Text("MemoG  •  v0.4.0", color = Muted, fontSize = 11.sp)
             }
         }
     }
@@ -130,7 +130,7 @@ private fun ServiceScreen() {
             Text("SERVICE STATUS", color = Muted, fontSize = 11.sp, letterSpacing = 1.5.sp)
             Text("Not started", color = Warning, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             Text(
-                "Интерфейс готов. Следующий этап — отдельный процесс MemoG с Binder API. Сейчас добавлена проверка ADB-подключения по сети.",
+                "Интерфейс готов. Подключение устройства выполняется по коду сопряжения Android. Binder-сервис MemoG пока не реализован.",
                 color = Muted, fontSize = 13.sp, lineHeight = 19.sp
             )
         }
@@ -139,7 +139,7 @@ private fun ServiceScreen() {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("QUICK OVERVIEW", color = Muted, fontSize = 11.sp, letterSpacing = 1.5.sp)
-            OverviewRow("ADB transport", "Wi-Fi / TCP")
+            OverviewRow("Подключение", "Код сопряжения")
             OverviewRow("Default port", "5555")
             OverviewRow("Service", "Not running")
         }
@@ -153,7 +153,7 @@ private fun AdbScreen() {
     var pairingCode by remember { mutableStateOf("") }
     var connecting by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Не сопряжено") }
-    var details by remember { mutableStateOf("Введи шестизначный код из системного окна сопряжения. MemoG найдёт адрес и порты автоматически.") }
+    var details by remember { mutableStateOf("Открой системное окно сопряжения Android и введи показанный код.") }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(
@@ -162,7 +162,7 @@ private fun AdbScreen() {
         ) {
             Text("MEMOG PAIRING", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             Text("Подключение по коду", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text("Введи только шесть цифр. Адрес устройства и оба порта MemoG обнаружит автоматически в локальной Wi-Fi-сети.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Text("Введи шестизначный код из системного окна сопряжения Android. MemoG самостоятельно найдёт устройство и подключится.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
             OutlinedTextField(
                 value = pairingCode,
                 onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
@@ -231,7 +231,7 @@ private fun AdbScreen() {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text("ВАЖНО", color = Warning, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-            Text("Для сопряжения Android должен показывать системное окно с шестизначным кодом. MemoG автоматически ищет опубликованные службы сопряжения и подключения; вручную вводить IP-адрес или порты не нужно.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Text("Открой на Android системное окно «Сопряжение устройства с помощью кода» и введи показанные там шесть цифр. IP-адрес и порты вводить не нужно.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
             Text("Сейчас приложение проверяет ADB-команду. Полноценный фоновый Binder-сервис MemoG ещё не реализован.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
     }
