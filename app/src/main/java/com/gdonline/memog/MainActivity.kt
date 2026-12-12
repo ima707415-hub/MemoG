@@ -107,7 +107,7 @@ private fun MemoGApp() {
                     "Modules" -> InfoScreen("Modules", "Здесь будут отображаться подключаемые модули MemoG.")
                     else -> InfoScreen("Logs", "Здесь появятся результаты подключений и события сервиса.")
                 }
-                Text("MemoG  •  v0.2.0  •  ADB over Wi-Fi prototype", color = Muted, fontSize = 11.sp)
+                Text("MemoG  •  v0.3.0  •  Wireless ADB pairing", color = Muted, fontSize = 11.sp)
             }
         }
     }
@@ -144,63 +144,94 @@ private fun AdbScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var host by remember { mutableStateOf("") }
-    var portText by remember { mutableStateOf("5555") }
+    var pairingPortText by remember { mutableStateOf("") }
+    var connectPortText by remember { mutableStateOf("") }
+    var pairingCode by remember { mutableStateOf("") }
     var connecting by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Не подключено") }
-    var details by remember { mutableStateOf("Укажи IP-адрес устройства и порт ADB TCP.") }
+    var status by remember { mutableStateOf("Не сопряжено") }
+    var details by remember { mutableStateOf("Включи «Беспроводную отладку» и открой «Сопряжение с помощью кода» на этом телефоне.") }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(22.dp)).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("ADB OVER WI-FI", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
-            Text("Подключение по IP и порту", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("ANDROID WIRELESS DEBUGGING", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            Text("Сопряжение по коду", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("Введи данные из окна «Сопряжение устройства с помощью кода». Телефон и MemoG должны быть в одной Wi-Fi-сети.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
             OutlinedTextField(
                 value = host,
                 onValueChange = { host = it.trim() },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("IP-адрес, например 192.168.1.20") },
+                label = { Text("IP-адрес телефона") },
                 singleLine = true
             )
             OutlinedTextField(
-                value = portText,
-                onValueChange = { portText = it.filter(Char::isDigit).take(5) },
+                value = pairingPortText,
+                onValueChange = { pairingPortText = it.filter(Char::isDigit).take(5) },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("Порт ADB") },
+                label = { Text("Порт сопряжения из окна с кодом") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            )
+            OutlinedTextField(
+                value = pairingCode,
+                onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Шестизначный код") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+            )
+            OutlinedTextField(
+                value = connectPortText,
+                onValueChange = { connectPortText = it.filter(Char::isDigit).take(5) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Порт беспроводной отладки") },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
             )
             Button(
                 onClick = {
-                    val port = portText.toIntOrNull()
-                    if (host.isBlank() || port == null || port !in 1..65535) {
-                        status = "Проверь адрес и порт"
-                        details = "Нужен корректный IP-адрес и порт от 1 до 65535."
+                    val pairingPort = pairingPortText.toIntOrNull()
+                    val connectPort = connectPortText.toIntOrNull()
+                    if (host.isBlank() || pairingPort !in 1..65535 || connectPort !in 1..65535 || pairingCode.length != 6) {
+                        status = "Проверь данные"
+                        details = "Нужны IP, оба порта и ровно 6 цифр кода. Порты показаны в настройках беспроводной отладки."
                     } else {
                         connecting = true
-                        status = "Подключение…"
-                        details = "MemoG проверяет ADB и запрашивает модель устройства."
+                        status = "Сопряжение…"
+                        details = "MemoG выполняет TLS-сопряжение. Не закрывай это окно."
+                        val targetHost = host
+                        val targetPairingPort = pairingPort!!
+                        val targetConnectPort = connectPort!!
+                        val targetCode = pairingCode
                         scope.launch {
                             try {
                                 val model = withContext(Dispatchers.IO) {
                                     val keyProvider = FileKeyProvider(File(context.filesDir, "adbkey"))
-                                    AdbClient.connectTcp(
-                                        host = host,
-                                        port = port,
+                                    val pairResult = AdbClient.pairTls(
+                                        host = targetHost,
+                                        port = targetPairingPort,
+                                        pairingCode = targetCode,
+                                        keyProvider = keyProvider
+                                    )
+                                    if (!pairResult.isSuccess) error("Сопряжение отклонено. Проверь код и порт сопряжения.")
+                                    AdbClient.connectTls(
+                                        host = targetHost,
+                                        port = targetConnectPort,
                                         keyProvider = keyProvider,
-                                        handshakeTimeoutMs = 12000
+                                        handshakeTimeoutMs = 15000
                                     ).use { client ->
                                         val result = client.shell("getprop ro.product.model")
                                         if (!result.isSuccess) error(result.stderrText.ifBlank { "ADB shell command failed" })
                                         result.stdoutText.trim().ifBlank { "Android device" }
                                     }
                                 }
-                                status = "ADB доступен"
-                                details = "Устройство ответило: $model. Проверка соединения завершена."
+                                status = "Сопряжение и подключение успешны"
+                                details = "Устройство ответило: $model. Ключ MemoG сохранён на устройстве."
                             } catch (error: Exception) {
                                 status = "Не удалось подключиться"
-                                details = error.message?.take(220) ?: "Проверь IP, порт и разрешение отладки на устройстве."
+                                details = error.message?.take(240) ?: "Проверь IP, порты, код и состояние беспроводной отладки."
                             } finally {
                                 connecting = false
                             }
@@ -212,24 +243,19 @@ private fun AdbScreen() {
                 colors = ButtonDefaults.buttonColors(containerColor = ForestLight, contentColor = Mint),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text(if (connecting) "ПОДКЛЮЧЕНИЕ…" else "ПРОВЕРИТЬ ADB")
+                Text(if (connecting) "СОПРЯЖЕНИЕ…" else "СОПРЯЧЬ И ПОДКЛЮЧИТЬСЯ")
             }
-            Text(status, color = if (status == "ADB доступен") Mint else Warning, fontWeight = FontWeight.SemiBold)
+            Text(status, color = if (status == "Сопряжение и подключение успешны") Mint else Warning, fontWeight = FontWeight.SemiBold)
             Text(details, color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
         }
         Column(
             modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(22.dp)).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("ВАЖНО", color = Warning, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.3.sp)
-            Text(
-                "Этот режим работает, только если ADB уже слушает сеть на указанном порту и устройство разрешило ключ MemoG. Часто используется порт 5555, но он не включён автоматически на каждом телефоне.",
-                color = Muted, fontSize = 13.sp, lineHeight = 19.sp
-            )
-            Text(
-                "Используй ADB только в своей доверенной локальной сети. Классический TCP ADB не шифрует трафик. Эта версия проверяет соединение, но ещё не запускает полноценный MemoG-сервис.",
-                color = Muted, fontSize = 12.sp, lineHeight = 18.sp
-            )
+            Text("ГДЕ ВЗЯТЬ ДАННЫЕ", color = Warning, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            Text("Настройки → Для разработчиков → Беспроводная отладка → «Сопряжение устройства с помощью кода». IP, порт сопряжения и шестизначный код находятся в этом окне.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Text("Порт подключения — отдельный: вернись на главный экран «Беспроводная отладка» и возьми порт из строки IP-адрес и порт. Он не совпадает с портом сопряжения.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Text("Сейчас MemoG выполняет TLS-сопряжение и проверяет ADB-команду. Это ещё не полноценный фоновый Binder-сервис.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
     }
 }
