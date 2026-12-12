@@ -194,7 +194,7 @@ private fun AdbScreen() {
                 onClick = {
                     val pairingPort = pairingPortText.toIntOrNull()
                     val connectPort = connectPortText.toIntOrNull()
-                    if (host.isBlank() || pairingPort !in 1..65535 || connectPort !in 1..65535 || pairingCode.length != 6) {
+                    if (host.isBlank() || pairingPort == null || pairingPort !in 1..65535 || connectPort == null || connectPort !in 1..65535 || pairingCode.length != 6) {
                         status = "Проверь данные"
                         details = "Нужны IP, оба порта и ровно 6 цифр кода. Порты показаны в настройках беспроводной отладки."
                     } else {
