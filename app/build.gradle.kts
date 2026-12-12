@@ -29,6 +29,7 @@ android {
     packaging {
         resources {
             excludes += "META-INF/**/OSGI-INF/MANIFEST.MF"
+            excludes += "META-INF/LICENSE.md"
         }
     }
 }
