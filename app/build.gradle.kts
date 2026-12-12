@@ -29,5 +29,5 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     debugImplementation("androidx.compose.ui:ui-tooling")
-    implementation("io.github.rhythmcache:adb-kt:1.0.0")
+    implementation("com.github.rhythmcache:adb-kt:1.0.13")
 }
