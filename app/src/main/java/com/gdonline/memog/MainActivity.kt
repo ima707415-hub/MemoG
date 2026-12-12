@@ -1,6 +1,9 @@
 package com.gdonline.memog
 
 import android.os.Bundle
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -42,6 +45,10 @@ import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 private val Forest = Color(0xFF123B2B)
 private val ForestLight = Color(0xFF1D6044)
@@ -143,37 +150,19 @@ private fun ServiceScreen() {
 private fun AdbScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var host by remember { mutableStateOf("") }
-    var pairingPortText by remember { mutableStateOf("") }
-    var connectPortText by remember { mutableStateOf("") }
     var pairingCode by remember { mutableStateOf("") }
     var connecting by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Не сопряжено") }
-    var details by remember { mutableStateOf("Включи «Беспроводную отладку» и открой «Сопряжение с помощью кода» на этом телефоне.") }
+    var details by remember { mutableStateOf("Введи шестизначный код из системного окна сопряжения. MemoG найдёт адрес и порты автоматически.") }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(
             modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(22.dp)).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text("ANDROID WIRELESS DEBUGGING", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-            Text("Сопряжение по коду", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text("Введи данные из окна «Сопряжение устройства с помощью кода». Телефон и MemoG должны быть в одной Wi-Fi-сети.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-            OutlinedTextField(
-                value = host,
-                onValueChange = { host = it.trim() },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("IP-адрес телефона") },
-                singleLine = true
-            )
-            OutlinedTextField(
-                value = pairingPortText,
-                onValueChange = { pairingPortText = it.filter(Char::isDigit).take(5) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Порт сопряжения из окна с кодом") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-            )
+            Text("MEMOG PAIRING", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            Text("Подключение по коду", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("Введи только шесть цифр. Адрес устройства и оба порта MemoG обнаружит автоматически в локальной Wi-Fi-сети.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
             OutlinedTextField(
                 value = pairingCode,
                 onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
@@ -182,43 +171,32 @@ private fun AdbScreen() {
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
             )
-            OutlinedTextField(
-                value = connectPortText,
-                onValueChange = { connectPortText = it.filter(Char::isDigit).take(5) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Порт беспроводной отладки") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-            )
             Button(
                 onClick = {
-                    val pairingPort = pairingPortText.toIntOrNull()
-                    val connectPort = connectPortText.toIntOrNull()
-                    if (host.isBlank() || pairingPort == null || pairingPort !in 1..65535 || connectPort == null || connectPort !in 1..65535 || pairingCode.length != 6) {
-                        status = "Проверь данные"
-                        details = "Нужны IP, оба порта и ровно 6 цифр кода. Порты показаны в настройках беспроводной отладки."
+                    if (pairingCode.length != 6) {
+                        status = "Нужны 6 цифр"
+                        details = "Введи полный код из системного окна сопряжения."
                     } else {
                         connecting = true
-                        status = "Сопряжение…"
-                        details = "MemoG выполняет TLS-сопряжение. Не закрывай это окно."
-                        val targetHost = host
-                        val targetPairingPort = pairingPort!!
-                        val targetConnectPort = connectPort!!
+                        status = "Поиск устройства…"
+                        details = "MemoG ищет службу сопряжения в локальной сети."
                         val targetCode = pairingCode
                         scope.launch {
                             try {
                                 val model = withContext(Dispatchers.IO) {
                                     val keyProvider = FileKeyProvider(File(context.filesDir, "adbkey"))
+                                    val pairing = discoverAdbService(context, "_adb-tls-pairing._tcp.")
                                     val pairResult = AdbClient.pairTls(
-                                        host = targetHost,
-                                        port = targetPairingPort,
+                                        host = pairing.first,
+                                        port = pairing.second,
                                         pairingCode = targetCode,
                                         keyProvider = keyProvider
                                     )
-                                    if (!pairResult.isSuccess) error("Сопряжение отклонено. Проверь код и порт сопряжения.")
+                                    if (!pairResult.isSuccess) error("Сопряжение отклонено. Проверь шестизначный код.")
+                                    val connection = discoverAdbService(context, "_adb-tls-connect._tcp.")
                                     AdbClient.connectTls(
-                                        host = targetHost,
-                                        port = targetConnectPort,
+                                        host = connection.first,
+                                        port = connection.second,
                                         keyProvider = keyProvider,
                                         handshakeTimeoutMs = 15000
                                     ).use { client ->
@@ -227,11 +205,11 @@ private fun AdbScreen() {
                                         result.stdoutText.trim().ifBlank { "Android device" }
                                     }
                                 }
-                                status = "Сопряжение и подключение успешны"
-                                details = "Устройство ответило: $model. Ключ MemoG сохранён на устройстве."
+                                status = "Подключение успешно"
+                                details = "Устройство ответило: $model. Ключ MemoG сохранён."
                             } catch (error: Exception) {
                                 status = "Не удалось подключиться"
-                                details = error.message?.take(240) ?: "Проверь IP, порты, код и состояние беспроводной отладки."
+                                details = error.message?.take(240) ?: "Не найдено устройство или сопряжение не удалось. Убедись, что окно с кодом открыто и оба устройства в одной сети."
                             } finally {
                                 connecting = false
                             }
@@ -243,22 +221,72 @@ private fun AdbScreen() {
                 colors = ButtonDefaults.buttonColors(containerColor = ForestLight, contentColor = Mint),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text(if (connecting) "СОПРЯЖЕНИЕ…" else "СОПРЯЧЬ И ПОДКЛЮЧИТЬСЯ")
+                Text(if (connecting) "ПОДКЛЮЧЕНИЕ…" else "СОПРЯЧЬ")
             }
-            Text(status, color = if (status == "Сопряжение и подключение успешны") Mint else Warning, fontWeight = FontWeight.SemiBold)
+            Text(status, color = if (status == "Подключение успешно") Mint else Warning, fontWeight = FontWeight.SemiBold)
             Text(details, color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
         }
         Column(
             modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(22.dp)).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("ГДЕ ВЗЯТЬ ДАННЫЕ", color = Warning, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-            Text("Настройки → Для разработчиков → Беспроводная отладка → «Сопряжение устройства с помощью кода». IP, порт сопряжения и шестизначный код находятся в этом окне.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-            Text("Порт подключения — отдельный: вернись на главный экран «Беспроводная отладка» и возьми порт из строки IP-адрес и порт. Он не совпадает с портом сопряжения.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-            Text("Сейчас MemoG выполняет TLS-сопряжение и проверяет ADB-команду. Это ещё не полноценный фоновый Binder-сервис.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Text("ВАЖНО", color = Warning, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            Text("Для сопряжения Android должен показывать системное окно с шестизначным кодом. MemoG автоматически ищет опубликованные службы сопряжения и подключения; вручную вводить IP-адрес или порты не нужно.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Text("Сейчас приложение проверяет ADB-команду. Полноценный фоновый Binder-сервис MemoG ещё не реализован.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
     }
 }
+
+private suspend fun discoverAdbService(context: Context, serviceType: String): Pair<String, Int> =
+    withTimeout(20_000) {
+        suspendCancellableCoroutine { continuation ->
+            val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+            lateinit var discoveryListener: NsdManager.DiscoveryListener
+            var resolving = false
+
+            discoveryListener = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(regType: String) = Unit
+
+                override fun onServiceFound(service: NsdServiceInfo) {
+                    if (resolving || service.serviceType != serviceType) return
+                    resolving = true
+                    nsd.resolveService(service, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
+                            resolving = false
+                        }
+
+                        override fun onServiceResolved(info: NsdServiceInfo) {
+                            val address = info.host?.hostAddress
+                            if (!address.isNullOrBlank() && info.port in 1..65535 && continuation.isActive) {
+                                continuation.resume(address to info.port)
+                            } else if (continuation.isActive) {
+                                continuation.resumeWithException(IllegalStateException("Служба найдена, но адрес недоступен."))
+                            }
+                            runCatching { nsd.stopServiceDiscovery(discoveryListener) }
+                        }
+                    })
+                }
+
+                override fun onServiceLost(service: NsdServiceInfo) = Unit
+
+                override fun onDiscoveryStopped(serviceType: String) = Unit
+
+                override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                    runCatching { nsd.stopServiceDiscovery(this) }
+                    if (continuation.isActive) continuation.resumeWithException(
+                        IllegalStateException("Не удалось запустить поиск устройств (код $errorCode).")
+                    )
+                }
+
+                override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+            }
+
+            continuation.invokeOnCancellation {
+                runCatching { nsd.stopServiceDiscovery(discoveryListener) }
+            }
+            nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener)
+        }
+    }
 
 @Composable
 private fun OverviewRow(label: String, value: String) {
