@@ -18,3 +18,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "MemoG"
 include(":app")
+include(":ggos")
