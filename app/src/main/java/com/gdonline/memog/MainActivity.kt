@@ -184,7 +184,7 @@ private fun AdbScreen() {
         ) {
             Text("MEMOG PAIRING", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
             Text("Ввод кода через уведомление", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text("Сначала открой системное окно Android «Сопряжение устройства с помощью кода». Затем нажми кнопку ниже. MemoG покажет уведомление с полем быстрого ответа — введи код прямо в уведомлении, не возвращаясь в MemoG.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Text("Сначала нажми кнопку ниже, чтобы MemoG заранее показал уведомление. Затем открой системное окно Android «Сопряжение устройства с помощью кода». Не возвращаясь в MemoG, открой шторку уведомлений и введи код через быстрый ответ.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
             Button(
                 onClick = {
                     if (Build.VERSION.SDK_INT >= 33 &&
@@ -207,7 +207,7 @@ private fun AdbScreen() {
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text("КАК ИСПОЛЬЗОВАТЬ", color = Warning, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-            Text("1. Открой системное окно сопряжения Android и оставь его открытым.\n2. Вернись в MemoG один раз и нажми «Показать уведомление».\n3. Потяни шторку уведомлений и нажми «Ответить» у MemoG.\n4. Введи шесть цифр. Сопряжение продолжится в фоне.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Text("1. В MemoG нажми «Показать уведомление».\n2. Открой системное окно сопряжения Android.\n3. Потяни шторку уведомлений и нажми «Ответить» у MemoG.\n4. Введи шесть цифр, не возвращаясь в MemoG.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
             Text("MemoG пока проверяет ADB-подключение. Собственный Binder-сервис ещё не реализован.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
     }
