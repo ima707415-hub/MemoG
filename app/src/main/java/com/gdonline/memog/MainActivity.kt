@@ -2,6 +2,20 @@ package com.gdonline.memog
 
 import android.os.Bundle
 import android.content.Context
+import android.content.Intent
+import android.app.Service
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.IBinder
+import android.os.Build
+import android.app.PendingIntent
+import androidx.core.app.NotificationCompat
+import androidx.core.app.RemoteInput
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.content.pm.PackageManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import androidx.activity.ComponentActivity
@@ -21,7 +35,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -36,7 +49,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.rhythmcache.adb.AdbClient
@@ -44,6 +56,10 @@ import io.github.rhythmcache.adb.FileKeyProvider
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.resume
@@ -149,11 +165,17 @@ private fun ServiceScreen() {
 @Composable
 private fun AdbScreen() {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var pairingCode by remember { mutableStateOf("") }
-    var connecting by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Не сопряжено") }
-    var details by remember { mutableStateOf("Открой системное окно сопряжения Android и введи показанный код.") }
+    var status by remember { mutableStateOf("Ожидание кода") }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showPairingCodeNotification(context)
+            status = "Уведомление готово"
+        } else {
+            status = "Разреши уведомления MemoG в настройках Android"
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Column(
@@ -161,79 +183,147 @@ private fun AdbScreen() {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("MEMOG PAIRING", color = Mint, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-            Text("Подключение по коду", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-            Text("Введи шестизначный код из системного окна сопряжения Android. MemoG самостоятельно найдёт устройство и подключится.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-            OutlinedTextField(
-                value = pairingCode,
-                onValueChange = { pairingCode = it.filter(Char::isDigit).take(6) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Шестизначный код") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-            )
+            Text("Ввод кода через уведомление", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+            Text("Сначала открой системное окно Android «Сопряжение устройства с помощью кода». Затем нажми кнопку ниже. MemoG покажет уведомление с полем быстрого ответа — введи код прямо в уведомлении, не возвращаясь в MemoG.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
             Button(
                 onClick = {
-                    if (pairingCode.length != 6) {
-                        status = "Нужны 6 цифр"
-                        details = "Введи полный код из системного окна сопряжения."
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        ContextCompat.checkSelfPermission(context, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        permissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                     } else {
-                        connecting = true
-                        status = "Поиск устройства…"
-                        details = "MemoG ищет службу сопряжения в локальной сети."
-                        val targetCode = pairingCode
-                        scope.launch {
-                            try {
-                                val model = withContext(Dispatchers.IO) {
-                                    val keyProvider = FileKeyProvider(File(context.filesDir, "adbkey"))
-                                    val pairing = discoverAdbService(context, "_adb-tls-pairing._tcp.")
-                                    val pairResult = AdbClient.pairTls(
-                                        host = pairing.first,
-                                        port = pairing.second,
-                                        pairingCode = targetCode,
-                                        keyProvider = keyProvider
-                                    )
-                                    if (!pairResult.isSuccess) error("Сопряжение отклонено. Проверь шестизначный код.")
-                                    val connection = discoverAdbService(context, "_adb-tls-connect._tcp.")
-                                    AdbClient.connectTls(
-                                        host = connection.first,
-                                        port = connection.second,
-                                        keyProvider = keyProvider,
-                                        handshakeTimeoutMs = 15000
-                                    ).use { client ->
-                                        val result = client.shell("getprop ro.product.model")
-                                        if (!result.isSuccess) error(result.stderrText.ifBlank { "ADB shell command failed" })
-                                        result.stdoutText.trim().ifBlank { "Android device" }
-                                    }
-                                }
-                                status = "Подключение успешно"
-                                details = "Устройство ответило: $model. Ключ MemoG сохранён."
-                            } catch (error: Exception) {
-                                status = "Не удалось подключиться"
-                                details = error.message?.take(240) ?: "Не найдено устройство или сопряжение не удалось. Убедись, что окно с кодом открыто и оба устройства в одной сети."
-                            } finally {
-                                connecting = false
-                            }
-                        }
+                        showPairingCodeNotification(context)
+                        status = "Уведомление готово"
                     }
                 },
-                enabled = !connecting,
                 modifier = Modifier.fillMaxWidth(),
                 colors = ButtonDefaults.buttonColors(containerColor = ForestLight, contentColor = Mint),
                 shape = RoundedCornerShape(14.dp)
-            ) {
-                Text(if (connecting) "ПОДКЛЮЧЕНИЕ…" else "СОПРЯЧЬ")
-            }
-            Text(status, color = if (status == "Подключение успешно") Mint else Warning, fontWeight = FontWeight.SemiBold)
-            Text(details, color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            ) { Text("ПОКАЗАТЬ УВЕДОМЛЕНИЕ") }
+            Text(status, color = Mint, fontWeight = FontWeight.SemiBold)
         }
         Column(
             modifier = Modifier.fillMaxWidth().background(Panel, RoundedCornerShape(22.dp)).padding(18.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("ВАЖНО", color = Warning, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
-            Text("Открой на Android системное окно «Сопряжение устройства с помощью кода» и введи показанные там шесть цифр. IP-адрес и порты вводить не нужно.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
-            Text("Сейчас приложение проверяет ADB-команду. Полноценный фоновый Binder-сервис MemoG ещё не реализован.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
+            Text("КАК ИСПОЛЬЗОВАТЬ", color = Warning, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+            Text("1. Открой системное окно сопряжения Android и оставь его открытым.\n2. Вернись в MemoG один раз и нажми «Показать уведомление».\n3. Потяни шторку уведомлений и нажми «Ответить» у MemoG.\n4. Введи шесть цифр. Сопряжение продолжится в фоне.", color = Muted, fontSize = 13.sp, lineHeight = 19.sp)
+            Text("MemoG пока проверяет ADB-подключение. Собственный Binder-сервис ещё не реализован.", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
         }
+    }
+}
+
+private const val PAIRING_CHANNEL_ID = "memog_pairing"
+private const val PAIRING_NOTIFICATION_ID = 7401
+private const val PAIRING_REPLY_KEY = "memog_pairing_code"
+private const val PAIRING_ACTION = "com.gdonline.memog.PAIRING_REPLY"
+
+private fun showPairingCodeNotification(context: Context) {
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        manager.createNotificationChannel(
+            NotificationChannel(PAIRING_CHANNEL_ID, "MemoG pairing", NotificationManager.IMPORTANCE_HIGH)
+        )
+    }
+    val replyIntent = Intent(context, PairingReplyReceiver::class.java).setAction(PAIRING_ACTION)
+    val pendingIntent = PendingIntent.getBroadcast(
+        context, 7401, replyIntent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
+    )
+    val remoteInput = RemoteInput.Builder(PAIRING_REPLY_KEY)
+        .setLabel("Шестизначный код")
+        .build()
+    val notification = NotificationCompat.Builder(context, PAIRING_CHANNEL_ID)
+        .setSmallIcon(android.R.drawable.stat_notify_sync)
+        .setContentTitle("MemoG — ввести код сопряжения")
+        .setContentText("Нажми «Ответить» и введи шесть цифр из системного окна Android.")
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setAutoCancel(false)
+        .addAction(
+            NotificationCompat.Action.Builder(
+                android.R.drawable.ic_menu_send,
+                "Ответить",
+                pendingIntent
+            ).addRemoteInput(remoteInput).setAllowGeneratedReplies(false).build()
+        )
+        .build()
+    NotificationManagerCompat.from(context).notify(PAIRING_NOTIFICATION_ID, notification)
+}
+
+class PairingReplyReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != PAIRING_ACTION) return
+        val code = RemoteInput.getResultsFromIntent(intent)
+            ?.getCharSequence(PAIRING_REPLY_KEY)?.toString()?.filter(Char::isDigit)?.take(6)
+        if (code?.length != 6) return
+        val serviceIntent = Intent(context, PairingService::class.java).putExtra(PAIRING_REPLY_KEY, code)
+        ContextCompat.startForegroundService(context, serviceIntent)
+    }
+}
+
+class PairingService : Service() {
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val code = intent?.getStringExtra(PAIRING_REPLY_KEY)
+        if (code?.length != 6) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        startForeground(
+            PAIRING_NOTIFICATION_ID,
+            NotificationCompat.Builder(this, PAIRING_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_notify_sync)
+                .setContentTitle("MemoG — выполняется сопряжение")
+                .setContentText("Ищем службу сопряжения Android…")
+                .setOngoing(true)
+                .build()
+        )
+        serviceScope.launch {
+            val resultText = try {
+                val keyProvider = FileKeyProvider(File(filesDir, "adbkey"))
+                val pairing = discoverAdbService(this@PairingService, "_adb-tls-pairing._tcp.")
+                val pairResult = AdbClient.pairTls(
+                    host = pairing.first,
+                    port = pairing.second,
+                    pairingCode = code,
+                    keyProvider = keyProvider
+                )
+                if (!pairResult.isSuccess) error("Сопряжение отклонено. Проверь код и попробуй снова.")
+                val connection = discoverAdbService(this@PairingService, "_adb-tls-connect._tcp.")
+                AdbClient.connectTls(
+                    host = connection.first,
+                    port = connection.second,
+                    keyProvider = keyProvider,
+                    handshakeTimeoutMs = 15000
+                ).use { client ->
+                    val response = client.shell("getprop ro.product.model")
+                    if (!response.isSuccess) error(response.stderrText.ifBlank { "ADB shell command failed" })
+                    "Подключено: " + response.stdoutText.trim().ifBlank { "Android device" }
+                }
+            } catch (error: Exception) {
+                "Ошибка: " + (error.message ?: "Не удалось выполнить сопряжение").take(180)
+            }
+            NotificationManagerCompat.from(this@PairingService).notify(
+                PAIRING_NOTIFICATION_ID,
+                NotificationCompat.Builder(this@PairingService, PAIRING_CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.stat_notify_sync)
+                    .setContentTitle("MemoG — результат сопряжения")
+                    .setContentText(resultText)
+                    .setAutoCancel(true)
+                    .build()
+            )
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf(startId)
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        serviceScope.cancel()
+        super.onDestroy()
     }
 }
 
